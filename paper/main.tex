@@ -1,0 +1,145 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+\title{Brain Implants Go Stale Overnight.\\Twenty Seconds Helps.}
+\author{Krishi Dattani\\Achala Labs}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Implanted brain--computer interfaces (BCIs) translate the activity of neurons into movement, but the decoders that do the translating degrade as the recorded signals change, and users spend time recalibrating them. We measure that degradation on a public human intracortical dataset (FALCON H1: one participant, 176 channels, seven degrees of freedom of attempted arm and hand movement, 27 recording runs over 39 days), using a causal linear decoder whose settings were fixed on the first day only. Three findings stand out. First, evaluation protocol dominates the numbers: a decoder tested on the end of the run it was trained on reaches $R^2 = 0.65$, but on a different run from the same day it reaches about 0.22, and on a later day its median falls below zero. Second, a decoder trained on all earlier days and used unchanged was no better than predicting zero velocity (mean $R^2 = 0.00$ over 12 later days). Third, most of what can be recovered needs no labels: shifting the decoder's inputs by the mean activity of the first 20\,s of the new run, with no movement data at all, raised mean $R^2$ to 0.18 and helped on all 12 days, while training a new decoder on the same 20\,s with movement labels reached only 0.04. Combining the old decoder, the 20 labeled seconds and the same re-centering reached 0.21. On this dataset, the cheapest recalibration step is also the most effective one, and the labeled part of daily recalibration adds comparatively little. We state plainly what one participant and a linear decoder cannot show.
+\end{abstract}
+
+\paragraph{In plain terms.} A brain implant reads electrical activity from neurons and a program (a \emph{decoder}) turns it into intended movement. The decoder learned on one day works poorly on the next because the signals shift, which is why users of these devices recalibrate often. Using public recordings from one person with an implant, we measured how fast the decoder goes stale and compared ways to fix it. The simplest fix, re-centering the decoder on 20 seconds of the person's brain activity at the start of a session, without asking them to do anything, recovered more than retraining on 20 seconds of guided movement.
+
+\section{Introduction}
+
+Intracortical BCIs have let people with paralysis control robotic arms and type~\cite{collinger2013high,jarosiewicz2015virtual}, and newer systems record from thousands of channels~\cite{musk2019integrated}. Higher channel counts make decoders more capable, but they do not remove a practical bottleneck: the relationship between recorded activity and intended movement drifts between sessions, so a decoder trained once degrades and has to be recalibrated, which costs the user time and attention every day. Methods to stabilize decoders without full recalibration are an active area~\cite{sussillo2016making,degenhart2020stabilization}, and the FALCON benchmark was built to compare them on common data~\cite{karpowicz2024falcon}.
+
+This report asks three narrow questions of the public part of one FALCON dataset:
+\begin{enumerate}
+\item \textbf{How fast does a decoder go stale?} Over minutes (another run the same day), days and weeks.
+\item \textbf{How much does the evaluation protocol matter?} In particular, testing on the end of the training run versus on a different run.
+\item \textbf{What is the cheapest effective fix?} Specifically, how much of the loss can be recovered from a few seconds of new activity \emph{without} movement labels, compared with retraining on the same seconds \emph{with} labels.
+\end{enumerate}
+The third question is the one we consider most relevant to deployed implants. Labels require the user to perform or attempt guided movements; unlabeled activity can be collected while the device is simply on. If unlabeled activity recovers most of the loss, the daily burden can shrink accordingly.
+
+In an earlier report we studied the durability of noninvasive EEG decoders of error signals over up to 643 days and found that keeping old data and adding a little new data beat starting over~\cite{dattani2026errp}. The present study tests the analogous question on an implanted recording, at a much finer time scale.
+
+\section{Data}
+
+FALCON H1~\cite{karpowicz2024falcon,falcondata} contains intracortical recordings from one participant with tetraplegia in a clinical trial at the University of Pittsburgh, made during open-loop calibration: the participant attempted movements that followed a virtual effector, and the dataset provides 176 channels of spike times and seven dimensions of effector velocity in 20\,ms bins, with a mask marking the bins intended for evaluation. Dates are de-identified; we use only relative days. We used the public files only: held-in calibration and its \emph{minival} split (days 0--19) and held-out calibration (days 25--39). The benchmark's private evaluation data were not used, so our numbers are not comparable to the FALCON leaderboard.
+
+Each minival file is the final stretch (about two trials) of the calibration run with the same timestamp, so we joined each pair into one \emph{run}. This gives 27 runs on 13 days: 13 held-in runs of 2.7--4.6 minutes and 14 held-out runs of about 48 seconds (three trials each), with two or three runs per day.
+
+\section{Method}
+
+\paragraph{Decoder.} Spike counts per channel were smoothed with a causal exponential filter and stacked with delayed copies of themselves, so each prediction uses only past activity, as a live decoder must. Features were standardized with the training mean and spread, and a ridge regression mapped them to the seven velocities. The smoothing constant (60\,ms), history (10 copies spaced 100\,ms, spanning 0.9\,s) and ridge penalty were chosen by training on one day-0 run and testing on the other, in both directions; no later day influenced any setting.
+
+\paragraph{Metric.} Variance-weighted $R^2$ over the seven dimensions on masked bins. $R^2 = 0$ is what a decoder that always predicts zero velocity scores; negative values are worse than that.
+
+\paragraph{Evaluations.}
+\begin{itemize}
+\item \textbf{Same run:} train on a held-in calibration file, test on its minival tail (13 runs).
+\item \textbf{Run to run:} train on one whole run, test on every other run (702 ordered pairs), grouped by the time between them.
+\item \textbf{All history:} for each later day, train on every run from earlier days and test on that day's runs.
+\item \textbf{Recalibration budget:} on each later day, use the first $s \in \{5, 10, 20\}$ seconds of each run and score every strategy on the same bins after the 20th second. Strategies: (a) \emph{as is}: the all-history decoder unchanged; (b) \emph{re-center}: the all-history decoder with its inputs shifted by the mean of the first $s$ seconds, no labels; (c) \emph{new only}: a fresh decoder trained on the first $s$ seconds with labels; (d) \emph{old + new, re-centered}: retrain on all history plus the first $s$ labeled seconds, then re-center as in (b).
+\end{itemize}
+
+\section{Results}
+
+\subsection{The decoder goes stale between runs, not only between days}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrcc}
+\toprule
+Test data & Pairs & Median $R^2$, as is & Median $R^2$, re-centered \\
+\midrule
+End of the same run & 13 & 0.65 (mean) & -- \\
+Another run, same day & 30 & 0.22 & 0.24 \\
+1--7 days later & 220 & $-0.17$ & 0.10 \\
+8--20 days later & 288 & $-0.29$ & 0.08 \\
+21--39 days later & 164 & $-0.36$ & 0.07 \\
+\bottomrule
+\end{tabular}
+\caption{Decoder trained on one run, tested elsewhere. Re-centered columns use the test run's full mean and spread (an upper bound); the causal version is in Section~\ref{sec:budget}.}
+\label{tab:gap}
+\end{table}
+
+A decoder tested on the last two trials of its own run scored a mean $R^2$ of 0.65 (range 0.58--0.73). The same decoder tested on a different run recorded minutes later on the same day scored a median of 0.22 (Table~\ref{tab:gap}). Across days the median was negative and fell steadily with time. Two things follow. Most of the apparent skill under the same-run protocol does not survive to the next run, so same-run numbers should not be read as deployment performance. And once a day or more has passed, the unchanged decoder is worse than predicting no movement at all. Re-centering barely helps within a day but turns every cross-day group from negative to positive, which suggests that a substantial part of the cross-day loss is a shift in baseline activity rather than a change in how activity maps to movement.
+
+\subsection{More history does not fix it}
+
+Training on all earlier runs (2 to 25 runs, depending on the day) did not stop the decay: used unchanged, the all-history decoder averaged $R^2 = 0.00$ over the 12 later days, ranging from $-0.39$ to $0.18$ (Figure~\ref{fig:drift}, left, red).
+
+\subsection{Twenty seconds of unlabeled activity recover more than twenty labeled seconds}
+\label{sec:budget}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_drift.pdf}
+\caption{\textbf{Left:} $R^2$ on each later day for the all-history decoder used unchanged, re-centered on the first 20\,s of the run (no labels), a new decoder trained on those 20\,s with labels, and old plus new labeled data with re-centering. Days 25--39 are the held-out runs. \textbf{Right:} mean over the 12 later days as the amount of new-session data grows. All strategies are scored on the same bins, after the 20th second of each run.}
+\label{fig:drift}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Strategy (first $s$ seconds of the new run) & $s=5$ & $s=10$ & $s=20$ \\
+\midrule
+As is (no new data) & \multicolumn{3}{c}{0.00 \quad (8 of 12 days above zero)} \\
+Re-center, no labels & 0.13 & 0.16 & 0.18 \quad (12 of 12) \\
+New decoder, labeled & $-0.03$ & $-0.07$ & 0.04 \quad (8 of 12) \\
+Old + new labeled, re-centered & 0.15 & 0.18 & 0.21 \quad (12 of 12) \\
+\bottomrule
+\end{tabular}
+\caption{Mean $R^2$ over the 12 later days. Day counts are for $s = 20$.}
+\label{tab:budget}
+\end{table}
+
+Shifting the old decoder's inputs by the mean of the first 20\,s of the new run, with no movement labels, raised mean $R^2$ from 0.00 to 0.18 and helped on every one of the 12 days (Table~\ref{tab:budget}). Five seconds already gave 0.13. A fresh decoder trained on the same seconds with labels was worse than predicting no movement at 5 and 10\,s and reached only 0.04 at 20\,s: a few trials are too little to learn a seven-dimensional mapping from 176 channels. Adding the labeled seconds to the old data and re-centering was best, but its margin over re-centering alone was small (0.21 versus 0.18 at 20\,s). For scale, on the held-in days a decoder trained on another full run of the same day averaged 0.29, so 20 unlabeled seconds recovered roughly two-thirds of what a full same-day calibration provides. Rescaling as well as re-centering gave a similar result at 20\,s (0.19) but was unstable at 5\,s, because channels that happen to be silent in the first seconds get inflated.
+
+\section{What this suggests for implanted BCIs}
+
+The daily calibration burden comes from two sources that these results separate. A shift in each channel's baseline activity, which is visible in seconds of ordinary activity, accounts for a large part of the cross-day loss here. A slower change in how activity relates to movement accounts for the rest, and that part needs labels. On this dataset the first part is cheap and the second is small, which argues for an order of operations: re-center continuously from unlabeled activity, and reserve labeled recalibration for when re-centered performance falls below a threshold. Self-calibrating systems that update during use already exist~\cite{jarosiewicz2015virtual}; what our numbers add is a direct comparison, on public data and under one protocol, of how much each part is worth at a budget of seconds. The gap we could not close, between about 0.2 across days and 0.65 within a run, is where the harder methods~\cite{sussillo2016making,degenhart2020stabilization} have to earn their keep.
+
+\section{Limitations}
+\begin{itemize}
+\item One participant, one task, 39 days. The held-out runs are short (about 48\,s), so same-day references on those days are weak.
+\item Open-loop calibration data: the participant attempted movements without controlling anything. Closed-loop use, where the user adapts to the decoder, may drift differently.
+\item A linear decoder, chosen for transparency. Absolute $R^2$ values are modest and stronger decoders would score higher; we expect the comparisons between strategies, not the levels, to carry over, but have not tested that.
+\item The large same-run versus other-run gap could reflect differences in the movements practiced in each run as well as neural change; with public labels alone we cannot separate the two.
+\item Public splits only; numbers are not comparable to the FALCON leaderboard.
+\end{itemize}
+
+\section{Conclusion}
+
+On one public human intracortical recording, a decoder lost most of its skill between runs minutes apart and fell below a zero-movement baseline after a day. Re-centering it on 20 seconds of unlabeled activity at the start of a session recovered about two-thirds of what a full same-day calibration provides and beat retraining on 20 labeled seconds. If this holds across more participants, much of the daily recalibration that implant users perform could run in the background.
+
+\paragraph{Reproducibility.} All numbers come from two scripts (run-level drift and budgets; same-run check) on the public DANDI files, with settings fixed on day 0; they are available from the author on request.
+
+\paragraph{Acknowledgments.} We thank the participant, the University of Pittsburgh team and the FALCON authors for making these data public. Claude (Anthropic) assisted with analysis code and with drafting this manuscript; the author designed the study, reviewed every result and takes responsibility for the content.
+
+\begin{thebibliography}{9}
+\bibitem{collinger2013high} J.~L.~Collinger, B.~Wodlinger, J.~E.~Downey, et al. High-performance neuroprosthetic control by an individual with tetraplegia. \emph{The Lancet}, 381(9866):557--564, 2013. doi:10.1016/S0140-6736(12)61816-9.
+\bibitem{jarosiewicz2015virtual} B.~Jarosiewicz, A.~A.~Sarma, D.~Bacher, et al. Virtual typing by people with tetraplegia using a self-calibrating intracortical brain-computer interface. \emph{Science Translational Medicine}, 7(313):313ra179, 2015. doi:10.1126/scitranslmed.aac7328.
+\bibitem{musk2019integrated} E.~Musk and Neuralink. An integrated brain-machine interface platform with thousands of channels. \emph{Journal of Medical Internet Research}, 21(10):e16194, 2019. doi:10.2196/16194.
+\bibitem{sussillo2016making} D.~Sussillo, S.~D.~Stavisky, J.~C.~Kao, et al. Making brain--machine interfaces robust to future neural variability. \emph{Nature Communications}, 7:13749, 2016. doi:10.1038/ncomms13749.
+\bibitem{degenhart2020stabilization} A.~D.~Degenhart, W.~E.~Bishop, E.~R.~Oby, et al. Stabilization of a brain--computer interface via the alignment of low-dimensional spaces of neural activity. \emph{Nature Biomedical Engineering}, 4:672--685, 2020. doi:10.1038/s41551-020-0542-9.
+\bibitem{karpowicz2024falcon} B.~M.~Karpowicz, J.~Ye, C.~Fan, et al. Few-shot algorithms for consistent neural decoding (FALCON) benchmark. In \emph{Advances in Neural Information Processing Systems 37}, pages 76578--76615, 2024. doi:10.52202/079017-2439.
+\bibitem{falcondata} J.~Ye, J.~L.~Collinger and R.~Gaunt. FALCON H1: human intracortical motor recordings. DANDI Archive, dataset 000954, 2024. \url{https://dandiarchive.org/dandiset/000954}.
+\bibitem{dattani2026errp} K.~Dattani. Can the brain flag a machine's mistakes? Error signals as human oversight, and how long brain decoders keep working. Achala Labs Technical Report, 2026. \url{https://www.achalalabs.com/research/errp}.
+\end{thebibliography}
+\end{document}

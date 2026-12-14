@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+.env
+data/
+epochs/
+epochs_causal/
+.cache/
+.DS_Store
